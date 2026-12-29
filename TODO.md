@@ -76,7 +76,7 @@
       - `SqlUtility` uses univocity's CSV/TSV writers for query exports - swap to FastCSV's `CsvWriter`.
       - Caveat: univocity is lenient with ragged rows/loose quoting, FastCSV is RFC-strict by
         default - configure leniency and test against a real-world messy file before removing.
-      - Then delete univocity from gradle/libs.versions.toml.
+      - Then delete univocity from build.gradle.
 - [ ] DECISION (2026-07-03): keep both record factories rather than migrate to an external library.
       Rationale: fixed-width has no vibrant maintained alternative (BeanIO is the only serious one);
       the factories are small, self-contained, and now covered by Spock tests; byte-exact output to

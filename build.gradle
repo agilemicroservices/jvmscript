@@ -1,18 +1,22 @@
 plugins {
     id 'java-library'
-    id 'maven-publish'
     // groovy plugin compiles src/test/groovy - without it the Spock specs silently never run
     id 'groovy'
+    // Maven Central publishing: applies maven-publish, adds the sources and javadoc
+    // jars, generates the POM and uploads to the Central Portal
+    id 'com.vanniktech.maven.publish' version '0.37.0'
 }
 
 // group and version are defined in gradle.properties
-// dependency versions live in gradle/libs.versions.toml
+
+// log4j is the only version held in a variable: it is needed by the three
+// log4j dependencies and by the resolutionStrategy below.
+def log4jVersion = '2.26.1'
 
 java {
     sourceCompatibility = JavaVersion.VERSION_25
     targetCompatibility = JavaVersion.VERSION_25
-    withSourcesJar()
-    withJavadocJar()
+    // sources and javadoc jars are added by the maven.publish plugin
 }
 
 repositories {
@@ -23,7 +27,7 @@ repositories {
 configurations.all {
     resolutionStrategy.eachDependency { details ->
         if (details.requested.group == 'org.apache.logging.log4j') {
-            details.useVersion libs.versions.log4j.get()
+            details.useVersion log4jVersion
         }
     }
     exclude group: 'xml-apis', module: 'xml-apis'
@@ -31,110 +35,174 @@ configurations.all {
 
 dependencies {
     // Mail
-    api libs.jakarta.mail.api
-    api libs.angus.mail
-    api libs.angus.smtp
+    api 'jakarta.mail:jakarta.mail-api:2.1.3'
+    api 'org.eclipse.angus:angus-mail:2.0.5'
+    api 'org.eclipse.angus:smtp:2.0.5'
 
     // Logging: code compiles against the SLF4J facade only; log4j2 ships as the
     // default runtime backend for standalone scripts. Library-mode consumers
     // (Quarkus, Spring Boot, ...) exclude the log4j runtime artifacts and jvmscript
     // logging flows into the host application's backend (jboss-logmanager, logback).
-    api libs.slf4j.api
-    runtimeOnly libs.log4j.core
-    runtimeOnly libs.log4j.slf4j2.impl
+    api 'org.slf4j:slf4j-api:2.0.18'
+    runtimeOnly "org.apache.logging.log4j:log4j-core:${log4jVersion}"
+    runtimeOnly "org.apache.logging.log4j:log4j-slf4j2-impl:${log4jVersion}"
     // JSON structured logging (LOG_FORMAT=json) for Loki/OTel-collector/Splunk
-    runtimeOnly libs.log4j.layout.template.json
+    runtimeOnly "org.apache.logging.log4j:log4j-layout-template-json:${log4jVersion}"
 
-    // DFLib - DataFrame Library
-    implementation platform(libs.dflib.bom)
-    implementation libs.dflib.core
-    implementation libs.dflib.csv
-    implementation libs.dflib.json
+    // DFLib - DataFrame Library (versions come from the BOM)
+    implementation platform('org.dflib:dflib-bom:2.0.0-M7')
+    implementation 'org.dflib:dflib'
+    implementation 'org.dflib:dflib-csv'
+    implementation 'org.dflib:dflib-json'
 
     // FastCSV - robust, RFC-4180 CSV parser used by the schema DataFrame loader.
     // (univocity-parsers is retained below for other classes; the schema loader uses FastCSV.)
-    implementation libs.fastcsv
+    implementation 'de.siegmar:fastcsv:4.3.1'
 
     // Apache Commons
     // commons-codec was previously an undeclared transitive of httpclient (used by fileCalculateSHA1)
-    implementation libs.commons.codec
-    api libs.commons.io
-    api libs.commons.lang3
-    api libs.commons.compress
-    api libs.commons.exec
-    api libs.commons.cli
-    api libs.commons.net
+    implementation 'commons-codec:commons-codec:1.23.0'
+    api 'commons-io:commons-io:2.22.0'
+    api 'org.apache.commons:commons-lang3:3.20.0'
+    api 'org.apache.commons:commons-compress:1.28.0'
+    api 'org.apache.commons:commons-exec:1.6.0'
+    api 'commons-cli:commons-cli:1.11.0'
+    api 'commons-net:commons-net:3.13.0'
 
     // Jakarta
-    api libs.jakarta.persistence.api
+    api 'jakarta.persistence:jakarta.persistence-api:3.2.0'
 
     // HTTP
-    api libs.httpclient
-    api libs.httpmime
+    // httpclient 4.5.x is EOL - held pending migration to JDK java.net.http
+    api 'org.apache.httpcomponents:httpclient:4.5.14'
+    api 'org.apache.httpcomponents:httpmime:4.5.14'
 
     // Apache POI
-    api libs.poi.core
-    api(libs.poi.ooxml) {
+    api 'org.apache.poi:poi:5.5.1'
+    api('org.apache.poi:poi-ooxml:5.5.1') {
         exclude group: 'stax', module: 'stax-api'
     }
 
     // Jackson for JSON processing
-    implementation platform(libs.jackson.bom)
-    implementation libs.jackson.databind
-    implementation libs.jackson.core
-    implementation libs.jackson.annotations
-    implementation libs.jackson.datatype.jsr310
-    implementation libs.jackson.dataformat.yaml
+    // Versions come from the BOM: jackson-annotations is numbered differently
+    // from the other modules (2.22 vs 2.22.0), and the BOM also aligns the
+    // Jackson that json-schema-validator and dflib-json pull in transitively.
+    implementation platform('com.fasterxml.jackson:jackson-bom:2.22.4')
+    implementation 'com.fasterxml.jackson.core:jackson-databind'
+    implementation 'com.fasterxml.jackson.core:jackson-core'
+    implementation 'com.fasterxml.jackson.core:jackson-annotations'
+    implementation 'com.fasterxml.jackson.datatype:jackson-datatype-jsr310'
+    implementation 'com.fasterxml.jackson.dataformat:jackson-dataformat-yaml'
+
+    constraints {
+        // dflib-json -> json-path 2.9.0 pulls json-smart 2.5.0 (CVE-2024-57699).
+        // Remove once DFLib ships a patched json-path.
+        implementation 'net.minidev:json-smart:2.5.2'
+    }
 
     // NetworkNT JSON Schema Validator - supports Draft 2020-12
-    implementation libs.json.schema.validator
+    // 3.x is a breaking API change - held, DataFrame loaders use the 1.5 API
+    implementation 'com.networknt:json-schema-validator:1.5.9'
 
     // Parsing & Compression
-    api libs.univocity.parsers
-    api libs.zip4j
+    // univocity is unmaintained (last release 2021) - candidate for replacement by fastcsv
+    api 'com.univocity:univocity-parsers:2.9.1'
+    api 'net.lingala.zip4j:zip4j:2.11.5'
 
     // SSH
-    implementation libs.sshj
+    implementation 'com.hierynomus:sshj:0.40.0'
 
     // Disruptor
-    api libs.disruptor
+    api 'com.lmax:disruptor:4.0.0'
 
     // Bouncycastle
-    api libs.bcpg
-    api libs.bcprov
+    api 'org.bouncycastle:bcpg-jdk18on:1.87'
+    api 'org.bouncycastle:bcprov-jdk18on:1.87'
 
     // Database
-    api libs.sql2o
-    implementation libs.postgresql
+    api 'org.sql2o:sql2o:1.9.2'
+    implementation 'org.postgresql:postgresql:42.7.15'
 
     // Netty
-    api libs.netty.all
+    // netty 4.2 exists but netty only serves the deprecated HttpUtil - remove with it
+    api 'io.netty:netty-all:4.1.141.Final'
 
     // AWS SDK
-    api libs.aws.s3
-    api libs.aws.protocol.core
+    api 'software.amazon.awssdk:s3:2.46.21'
+    api 'software.amazon.awssdk:protocol-core:2.46.21'
 
     // Box
-    api libs.box.java.sdk
+    // box-java-sdk 10.x is Box's rewritten next-gen SDK - staying on the classic 4.x line
+    api 'com.box:box-java-sdk:4.16.4'
 
     // Groovy
-    api libs.groovy
+    api 'org.apache.groovy:groovy:5.0.8'
 
     // Testing
-    testImplementation(libs.spock.core) {
+    testImplementation('org.spockframework:spock-core:2.4-groovy-5.0') {
         exclude group: 'org.codehaus.groovy'
     }
-    testImplementation libs.hamcrest
-    testImplementation libs.junit.jupiter.api
-    testRuntimeOnly libs.junit.jupiter.engine
+    testImplementation 'org.hamcrest:hamcrest:3.0'
+    // JUnit 6 exists but Spock 2.4 requires JUnit Platform 1.x - held until Spock supports it
+    testImplementation 'org.junit.jupiter:junit-jupiter-api:5.14.4'
+    testRuntimeOnly 'org.junit.jupiter:junit-jupiter-engine:5.14.4'
     // Gradle 9 requires the JUnit Platform launcher on the test runtime classpath explicitly.
-    testRuntimeOnly libs.junit.platform.launcher
+    testRuntimeOnly 'org.junit.platform:junit-platform-launcher:1.14.4'
 }
 
+// Maven Central publishing.
+//   ./gradlew publishToMavenLocal      install into ~/.m2 (no credentials needed)
+//   ./gradlew publishToMavenCentral    upload to the Central Portal for review
+// Coordinates come from gradle.properties (group, version) and settings.gradle (name).
+// Credentials and the signing key id live in ~/.gradle/gradle.properties.
+mavenPublishing {
+    publishToMavenCentral()
+
+    // Central requires every release file to be GPG-signed. Snapshots are left
+    // unsigned so publishToMavenLocal works on machines without the signing key.
+    if (!version.toString().endsWith('-SNAPSHOT')) {
+        signAllPublications()
+        // sign through the local gpg agent, so no private key or passphrase is
+        // ever written to a properties file
+        signing.useGpgCmd()
+    }
+
+    // Published next to the jar; Central rejects a release without these fields.
+    pom {
+        name = 'jvmscript'
+        description = 'Utility library for JVM scripting in Java and Groovy: files, SFTP/FTP, SQL, ' +
+                'email, HTTP, PGP, S3, delimited and fixed-width records, and DataFrame loading.'
+        inceptionYear = '2016'
+        url = 'https://github.com/agilemicroservices/jvmscript'
+        licenses {
+            license {
+                name = 'The Apache License, Version 2.0'
+                url = 'https://www.apache.org/licenses/LICENSE-2.0.txt'
+                distribution = 'repo'
+            }
+        }
+        developers {
+            developer {
+                id = 'agilemicroservices'
+                name = 'agilemicroservices'
+                url = 'https://github.com/agilemicroservices'
+            }
+        }
+        scm {
+            url = 'https://github.com/agilemicroservices/jvmscript'
+            connection = 'scm:git:https://github.com/agilemicroservices/jvmscript.git'
+            developerConnection = 'scm:git:ssh://git@github.com/agilemicroservices/jvmscript.git'
+        }
+    }
+}
+
+// Publish the versions this build actually resolved. Without this the BOM-managed
+// dependencies (Jackson, DFLib) are published with no version number.
 publishing {
-    publications {
-        mavenJava(MavenPublication) {
-            from components.java
+    publications.withType(MavenPublication).configureEach {
+        versionMapping {
+            usage('java-api') { fromResolutionOf('runtimeClasspath') }
+            usage('java-runtime') { fromResolutionResult() }
         }
     }
 }
