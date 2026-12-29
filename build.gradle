@@ -20,7 +20,7 @@ java {
 }
 
 repositories {
-    mavenLocal()
+    // every dependency is a public library, so nothing is taken from mavenLocal
     mavenCentral()
 }
 
