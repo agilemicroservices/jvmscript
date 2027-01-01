@@ -172,6 +172,7 @@ mavenPublishing {
     }
 
     // Published next to the jar; Central rejects a release without these fields.
+    //noinspection GroovyAssignabilityCheck
     pom {
         name = 'jvmscript'
         description = 'Utility library for JVM scripting in Java and Groovy: files, SFTP/FTP, SQL, ' +
